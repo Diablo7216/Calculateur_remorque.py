@@ -1,18 +1,13 @@
-import json
 import math
-from datetime import date
-from pathlib import Path
 
 import pandas as pd
 import streamlit as st
-from fpdf import FPDF
 
 LONGUEUR_REMORQUE = 53 * 12  # pouces
 COLONNES = ["Largeur (po)", "Longueur (po)", "Quantité"]
 FORMATS = {"48 × 40": (48, 40), "48 × 48": (48, 48), "42 × 42": (42, 42)}
 COULEURS = ["#e8a33d", "#3d8bd4", "#4caf7a", "#c2607a", "#8d72c9", "#4bb3b3"]
 MAX_PALETTES = 300
-FICHIER = Path(__file__).with_name("chargements.json")
 
 st.set_page_config(page_title="Calculateur Remorque", page_icon="🚛", layout="centered")
 
@@ -20,8 +15,6 @@ if "base" not in st.session_state:
     st.session_state.base = pd.DataFrame(columns=COLONNES, dtype="Int64")
     st.session_state.courant = st.session_state.base
     st.session_state.version = 0
-    st.session_state.largeur_utile = 99
-    st.session_state.rotation = True
 
 
 def remplacer_liste(df):
@@ -37,100 +30,6 @@ def ajouter_format(largeur, longueur):
 
 def effacer():
     remplacer_liste(pd.DataFrame(columns=COLONNES))
-
-
-def lire_chargements():
-    if not FICHIER.exists():
-        return {}
-    try:
-        return json.loads(FICHIER.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        st.error(f"Impossible de lire {FICHIER.name}. Le fichier n'a pas été modifié.")
-        st.stop()
-
-
-def ecrire_chargements(chargements):
-    FICHIER.write_text(
-        json.dumps(chargements, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
-
-
-def sauvegarder():
-    nom = st.session_state.nom_chargement.strip()
-    lignes = st.session_state.courant.dropna().astype(int).values.tolist()
-    if not nom or not lignes:
-        st.toast("Entrez un nom et au moins une ligne de palettes.")
-        return
-    chargements = lire_chargements()
-    chargements[nom] = {
-        "lignes": lignes,
-        "largeur_utile": st.session_state.largeur_utile,
-        "rotation": st.session_state.rotation,
-    }
-    ecrire_chargements(chargements)
-    st.toast(f"Chargement « {nom} » sauvegardé.")
-
-
-def charger():
-    nom = st.session_state.choix
-    donnees = lire_chargements()[nom]
-    st.session_state.largeur_utile = donnees["largeur_utile"]
-    st.session_state.rotation = donnees["rotation"]
-    st.session_state.nom_chargement = nom
-    remplacer_liste(pd.DataFrame(donnees["lignes"], columns=COLONNES))
-
-
-def supprimer():
-    chargements = lire_chargements()
-    chargements.pop(st.session_state.choix, None)
-    ecrire_chargements(chargements)
-
-
-def creer_pdf(titre, plan, formats, largeur_utile, longueur_utilisee):
-    def latin(texte):  # les polices de base du PDF sont limitées au latin-1
-        return texte.encode("latin-1", "replace").decode("latin-1")
-
-    pdf = FPDF(orientation="L", format="Letter")
-    pdf.add_page()
-
-    def ligne(texte, taille=11, style=""):
-        pdf.set_font("Helvetica", style, taille)
-        pdf.cell(0, 7, latin(texte), new_x="LMARGIN", new_y="NEXT")
-
-    ligne(titre or "Fiche de chargement", 16, "B")
-    ligne(f"Date : {date.today():%Y-%m-%d}")
-    ligne(f"Palettes placées : {len(plan)}")
-    ligne(
-        f"Espace utilisé : {longueur_utilisee / 12:.1f} pi sur 53 pi "
-        f"({longueur_utilisee / LONGUEUR_REMORQUE * 100:.1f} %)"
-    )
-    ligne(f"Largeur intérieure : {largeur_utile} po")
-    if longueur_utilisee > LONGUEUR_REMORQUE:
-        ligne("ATTENTION : le chargement dépasse une remorque (ligne rouge).", 12, "B")
-
-    echelle = pdf.epw / max(LONGUEUR_REMORQUE, longueur_utilisee)
-    x0, y0 = pdf.l_margin, pdf.get_y() + 3
-    pdf.set_fill_color(236, 239, 243)
-    pdf.rect(x0, y0, LONGUEUR_REMORQUE * echelle, largeur_utile * echelle, style="DF")
-    pdf.set_font("Helvetica", "", 7)
-    for groupe, x, y, w, l in plan:
-        couleur = COULEURS[groupe % len(COULEURS)]
-        pdf.set_fill_color(*(int(couleur[i:i + 2], 16) for i in (1, 3, 5)))
-        px, py = x0 + y * echelle, y0 + x * echelle
-        pdf.rect(px, py, l * echelle, w * echelle, style="DF")
-        pdf.set_xy(px, py)
-        pdf.cell(l * echelle, w * echelle, str(groupe + 1), align="C")
-    if longueur_utilisee > LONGUEUR_REMORQUE:
-        limite = x0 + LONGUEUR_REMORQUE * echelle
-        pdf.set_draw_color(220, 0, 0)
-        pdf.line(limite, y0, limite, y0 + largeur_utile * echelle)
-
-    pdf.set_xy(x0, y0 + largeur_utile * echelle + 2)
-    ligne("Avant à gauche, portes à droite.", 9)
-    for (a, b), groupe in formats.items():
-        quantite = sum(1 for palette in plan if palette[0] == groupe)
-        ligne(f"{groupe + 1} : {quantite} × ({a} po × {b} po)")
-    return bytes(pdf.output())
 
 
 def placer(palettes, largeur_utile, rotation, mode, cle_tri):
@@ -196,11 +95,10 @@ st.title("🚛 Calculateur d'espace remorque")
 st.caption("Optimisation du chargement d'une remorque de 53 pieds")
 
 largeur_utile = st.number_input(
-    "Largeur intérieure de la remorque (po)", min_value=90, max_value=102,
-    key="largeur_utile",
+    "Largeur intérieure de la remorque (po)", min_value=90, max_value=102, value=99,
     help="Mesurez l'intérieur de vos remorques.",
 )
-rotation = st.toggle("Les palettes peuvent être tournées de 90°", key="rotation")
+rotation = st.toggle("Les palettes peuvent être tournées de 90°", value=True)
 
 st.subheader("📦 Palettes")
 for colonne, (nom, dims) in zip(st.columns(len(FORMATS)), FORMATS.items()):
@@ -217,19 +115,6 @@ edite = st.data_editor(
 )
 st.session_state.courant = edite
 st.button("🗑️ Effacer", on_click=effacer)
-
-with st.expander("💾 Chargements sauvegardés"):
-    st.text_input(
-        "Nom du chargement", key="nom_chargement",
-        help="Un nom déjà utilisé remplace l'ancien chargement.",
-    )
-    st.button("Sauvegarder", on_click=sauvegarder)
-    noms = sorted(lire_chargements())
-    if noms:
-        st.selectbox("Chargements existants", noms, key="choix")
-        c1, c2 = st.columns(2)
-        c1.button("Charger", on_click=charger)
-        c2.button("Supprimer", on_click=supprimer)
 
 palettes, refusees, total = [], [], 0
 lignes = edite.dropna().astype(int).values.tolist()
@@ -291,13 +176,5 @@ st.caption("Avant de la remorque à gauche, portes à droite.")
 for (a, b), groupe in formats_vus.items():
     st.write(f"**{groupe + 1}** : {a} po × {b} po")
 
-nom = st.session_state.nom_chargement.strip()
-st.download_button(
-    "📄 Télécharger la fiche PDF",
-    data=creer_pdf(nom, plan, formats_vus, int(largeur_utile), longueur_utilisee),
-    file_name=f"chargement_{date.today():%Y-%m-%d}.pdf",
-    mime="application/pdf",
-)
-
 st.divider()
-st.caption("🚛 Calculateur de chargement remorque 53'. © 2026 Fred Béland, version 2.1")
+st.caption("🚛 Calculateur de chargement remorque 53'. © 2026 Fred Béland, version 2.0")
