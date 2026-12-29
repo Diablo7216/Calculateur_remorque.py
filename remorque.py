@@ -1,175 +1,180 @@
+import math
+
+import pandas as pd
 import streamlit as st
 
-LARGEUR_REMORQUE = 102  # pouces
-LONGUEUR_REMORQUE = 53  # pieds
+LONGUEUR_REMORQUE = 53 * 12  # pouces
+COLONNES = ["Largeur (po)", "Longueur (po)", "Quantité"]
+FORMATS = {"48 × 40": (48, 40), "48 × 48": (48, 48), "42 × 42": (42, 42)}
+COULEURS = ["#e8a33d", "#3d8bd4", "#4caf7a", "#c2607a", "#8d72c9", "#4bb3b3"]
+MAX_PALETTES = 300
 
-if "palettes" not in st.session_state:
-    st.session_state.palettes = []
+st.set_page_config(page_title="Calculateur Remorque", page_icon="🚛", layout="centered")
 
-st.set_page_config(
-    page_title="Calculateur Remorque",
-    layout="centered"
-)
-st.markdown("""
-<style>
+if "base" not in st.session_state:
+    st.session_state.base = pd.DataFrame(columns=COLONNES, dtype="Int64")
+    st.session_state.courant = st.session_state.base
+    st.session_state.version = 0
 
-div[data-testid="metric-container"]{
-    background:#ffffff;
-    border:1px solid #e5e7eb;
-    padding:18px;
-    border-radius:15px;
-    box-shadow:0 4px 10px rgba(0,0,0,.08);
-}
 
-.stProgress > div > div > div > div{
-    height:28px;
-    border-radius:15px;
-}
+def remplacer_liste(df):
+    st.session_state.base = df.astype("Int64").reset_index(drop=True)
+    st.session_state.courant = st.session_state.base
+    st.session_state.version += 1  # recrée le tableau avec les nouvelles données
 
-h1{
-    text-align:center;
-}
 
-</style>
-""", unsafe_allow_html=True)
+def ajouter_format(largeur, longueur):
+    ligne = pd.DataFrame([[largeur, longueur, 1]], columns=COLONNES, dtype="Int64")
+    remplacer_liste(pd.concat([st.session_state.courant, ligne]))
+
+
+def effacer():
+    remplacer_liste(pd.DataFrame(columns=COLONNES))
+
+
+def placer(palettes, largeur_utile, rotation, mode, cle_tri):
+    """Place chaque palette le plus près possible de l'avant de la remorque."""
+    profil = [0] * largeur_utile  # longueur occupée à chaque pouce de largeur
+    plan = []
+    for groupe, a, b in sorted(palettes, key=cle_tri, reverse=True):
+        orientations = [(a, b), (b, a)] if rotation else [(a, b)]
+        possibles = [o for o in orientations if o[0] <= largeur_utile]
+        if mode and len(possibles) > 1:
+            choisir = min if mode == "etroit" else max
+            possibles = [choisir(possibles)]
+        meilleur = None
+        for w, l in possibles:
+            for x in range(largeur_utile - w + 1):
+                y = max(profil[x:x + w])
+                perte = y * w - sum(profil[x:x + w])
+                choix = (y + l, y, perte, x, w, l)
+                if meilleur is None or choix < meilleur:
+                    meilleur = choix
+        fin, y, _, x, w, l = meilleur
+        profil[x:x + w] = [fin] * w
+        plan.append((groupe, x, y, w, l))
+    return max(profil), plan
+
+
+@st.cache_data
+def optimiser(palettes, largeur_utile, rotation):
+    """Essaie plusieurs stratégies et garde le chargement le plus court."""
+    tris = [
+        lambda p: (p[1] * p[2], max(p[1], p[2])),
+        lambda p: (max(p[1], p[2]), min(p[1], p[2])),
+    ]
+    modes = [None, "etroit", "large"] if rotation else [None]
+    essais = [placer(palettes, largeur_utile, rotation, m, t) for m in modes for t in tris]
+    return min(essais, key=lambda essai: essai[0])
+
+
+def dessiner(plan, largeur_utile, longueur_utilisee):
+    total = max(LONGUEUR_REMORQUE, longueur_utilisee)
+    svg = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="1400" '
+        f'height="{round(1400 * largeur_utile / total)}" viewBox="0 0 {total} {largeur_utile}">',
+        f'<rect width="{total}" height="{largeur_utile}" fill="#eceff3"/>',
+    ]
+    for groupe, x, y, w, l in plan:
+        svg.append(
+            f'<rect x="{y}" y="{x}" width="{l}" height="{w}" rx="2" '
+            f'fill="{COULEURS[groupe % len(COULEURS)]}" stroke="#1f2937" stroke-width="1"/>'
+            f'<text x="{y + l / 2}" y="{x + w / 2}" font-family="sans-serif" '
+            f'font-size="{min(16, w / 2, l / 2)}" text-anchor="middle" '
+            f'dominant-baseline="central">{groupe + 1}</text>'
+        )
+    if longueur_utilisee > LONGUEUR_REMORQUE:
+        svg.append(
+            f'<line x1="{LONGUEUR_REMORQUE}" x2="{LONGUEUR_REMORQUE}" y1="0" '
+            f'y2="{largeur_utile}" stroke="#d11" stroke-width="4" stroke-dasharray="8 4"/>'
+        )
+    return "".join(svg) + "</svg>"
+
 
 st.title("🚛 Calculateur d'espace remorque")
-st.markdown(
-    """
-    <div style='text-align:center; font-size:16px; color:#6b7280; margin-bottom:20px;'>
-        Optimisation du chargement d'une remorque de 53 pieds
-    </div>
-    """,
-    unsafe_allow_html=True
+st.caption("Optimisation du chargement d'une remorque de 53 pieds")
+
+largeur_utile = st.number_input(
+    "Largeur intérieure de la remorque (po)", min_value=90, max_value=102, value=99,
+    help="Mesurez l'intérieur de vos remorques.",
 )
+rotation = st.toggle("Les palettes peuvent être tournées de 90°", value=True)
 
-col1, col2, col3 = st.columns(3)
+st.subheader("📦 Palettes")
+for colonne, (nom, dims) in zip(st.columns(len(FORMATS)), FORMATS.items()):
+    colonne.button(f"➕ {nom}", on_click=ajouter_format, args=dims)
 
-with col1:
-    largeur = st.number_input("Largeur (po)", min_value=1)
+edite = st.data_editor(
+    st.session_state.base,
+    key=f"editeur_{st.session_state.version}",
+    num_rows="dynamic",
+    hide_index=True,
+    column_config={
+        c: st.column_config.NumberColumn(c, min_value=1, step=1) for c in COLONNES
+    },
+)
+st.session_state.courant = edite
+st.button("🗑️ Effacer", on_click=effacer)
 
-with col2:
-    longueur = st.number_input("Longueur (po)", min_value=1)
+palettes, refusees, total = [], [], 0
+lignes = edite.dropna().astype(int).values.tolist()
+total_demande = sum(q for _, _, q in lignes)
 
-with col3:
-    quantite = st.number_input("Quantité", min_value=1, step=1)
+if total_demande > MAX_PALETTES:
+    st.error(f"Maximum de {MAX_PALETTES} palettes. Réduisez les quantités.")
+    st.stop()
 
-if st.button("➕ Ajouter palette"):
-    st.session_state.palettes.append({
-        "largeur": largeur,
-        "longueur": longueur,
-        "quantite": quantite
-    })
+formats_vus = {}  # les lignes de même format partagent un numéro et une couleur
+for a, b, qte in lignes:
+    largeur_min = min(a, b) if rotation else a
+    if largeur_min > largeur_utile:
+        refusees.append(f"{qte} × ({a} po × {b} po)")
+        continue
+    groupe = formats_vus.setdefault((a, b), len(formats_vus))
+    palettes += [(groupe, a, b)] * qte
 
-st.subheader("📦 Palettes ajoutées")
-
-for i, p in enumerate(st.session_state.palettes):
-
-    col1, col2 = st.columns([8, 1])
-
-    with col1:
-        st.write(
-            f"{i+1}. {p['quantite']} x {int(p['largeur'])}\" x {int(p['longueur'])}\""
-        )
-
-    with col2:
-        if st.button("🗑️", key=f"delete_{i}"):
-            st.session_state.palettes.pop(i)
-            st.rerun()
-
-if st.button("📊 Calculer"):
-
-    longueur_totale_pouces = 0
-
-    for item in st.session_state.palettes:
-
-        dim1 = item["largeur"]
-        dim2 = item["longueur"]
-        qty = item["quantite"]
-
-        palettes_par_rangee_1 = max(
-            1,
-            int(LARGEUR_REMORQUE // dim1)
-        )
-
-        rangees_1 = -(-qty // palettes_par_rangee_1)
-        longueur_1 = rangees_1 * dim2
-
-        palettes_par_rangee_2 = max(
-            1,
-            int(LARGEUR_REMORQUE // dim2)
-        )
-
-        rangees_2 = -(-qty // palettes_par_rangee_2)
-        longueur_2 = rangees_2 * dim1
-
-        meilleure_longueur = min(
-            longueur_1,
-            longueur_2
-        )
-
-        longueur_totale_pouces += meilleure_longueur
-
-    pieds_lineaires = longueur_totale_pouces / 12
-    pourcentage = (pieds_lineaires / LONGUEUR_REMORQUE) * 100
-    reste = max(0, LONGUEUR_REMORQUE - pieds_lineaires)
-    debordement = max(0, pieds_lineaires - LONGUEUR_REMORQUE)
-    total_palettes = sum(
-        p["quantite"]
-        for p in st.session_state.palettes
+if refusees:
+    st.error(
+        "Trop larges pour la remorque, exclues du calcul : " + ", ".join(refusees)
     )
 
-    # Tableau de bord
-    col1, col2, col3, col4 = st.columns(4)
+if not palettes:
+    st.info("Ajoutez un format ou remplissez une ligne du tableau.")
+    st.stop()
 
-    with col1:
-        st.metric("📦 Palettes", total_palettes)
+longueur_utilisee, plan = optimiser(tuple(palettes), int(largeur_utile), rotation)
+pourcentage = longueur_utilisee / LONGUEUR_REMORQUE * 100
 
-    with col2:
-        st.metric("📏 Utilisé", f"{pieds_lineaires:.1f} pi")
-
-    with col3:
-        st.metric("✅ Restant", f"{reste:.1f} pi")
-
-    with col4:
-        st.metric("🚛 Occupation", f"{pourcentage:.1f}%")
-
-    # Messages d'état
-    if pourcentage > 100:
-        st.error(
-            f"🚨 Débordement de {pourcentage - 100:.1f}% - Une seule remorque ne suffit pas !"
-        )
-    elif pourcentage > 90:
-        st.error("🔴 Remorque presque pleine")
-    elif pourcentage > 75:
-        st.warning("🟡 Attention : espace limité")
-    else:
-        st.success("🟢 Espace disponible")
-
-    # Barre de progression
-    st.progress(min(pourcentage / 100, 1.0))
-
-    st.markdown(
-        f"""
-        <div style='text-align:center; font-weight:bold;'>
-            Remplissage de la remorque : {pourcentage:.1f}%
-        </div>
-        """,
-        unsafe_allow_html=True
-    )
-
-if st.button("🗑️ Effacer"):
-    st.session_state.palettes = []
-    st.rerun()
-
-st.markdown("---")
-
-st.markdown(
-    """
-    <div style='text-align:center; color:#7f8c8d; font-size:12px;'>
-        🚛 Calculateur de chargement remorque 53'<br>
-        © 2026 Fred Béland | Version 1.0
-    </div>
-    """,
-    unsafe_allow_html=True
+col1, col2 = st.columns(2)
+col1.metric("📦 Palettes placées", len(palettes), border=True)
+col2.metric("📏 Utilisé", f"{longueur_utilisee / 12:.1f} pi", border=True)
+col1.metric(
+    "✅ Restant",
+    f"{max(0, LONGUEUR_REMORQUE - longueur_utilisee) / 12:.1f} pi",
+    border=True,
 )
+col2.metric("🚛 Occupation", f"{pourcentage:.1f} %", border=True)
+
+if pourcentage > 100:
+    exces = (longueur_utilisee - LONGUEUR_REMORQUE) / 12
+    st.error(
+        f"🚨 Débordement de {exces:.1f} pi. Une seule remorque ne suffit pas "
+        f"(environ {math.ceil(pourcentage / 100)} nécessaires)."
+    )
+elif pourcentage > 90:
+    st.error("🔴 Remorque presque pleine")
+elif pourcentage > 75:
+    st.warning("🟡 Attention : espace limité")
+else:
+    st.success("🟢 Espace disponible")
+
+st.progress(min(pourcentage / 100, 1.0))
+
+st.subheader("Plan vu de dessus")
+st.image(dessiner(plan, int(largeur_utile), longueur_utilisee))
+st.caption("Avant de la remorque à gauche, portes à droite.")
+for (a, b), groupe in formats_vus.items():
+    st.write(f"**{groupe + 1}** : {a} po × {b} po")
+
+st.divider()
+st.caption("🚛 Calculateur de chargement remorque 53'. © 2026 Fred Béland, version 2.0")
