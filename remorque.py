@@ -5,7 +5,7 @@ import streamlit as st
 
 LONGUEUR_REMORQUE = 53 * 12  # pouces
 COLONNES = ["Largeur (po)", "Longueur (po)", "Quantité"]
-FORMATS = {"48 × 40": (48, 40), "48 × 48": (48, 48), "42 × 42": (42, 42)}
+FORMATS = {"48 × 40": (48, 40), "48 × 48": (48, 48), "42 × 44": (42, 44), "42 × 42": (42, 42)}
 COULEURS = ["#e8a33d", "#3d8bd4", "#4caf7a", "#c2607a", "#8d72c9", "#4bb3b3"]
 MAX_PALETTES = 300
 
