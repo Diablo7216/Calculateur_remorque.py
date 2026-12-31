@@ -1,11 +1,13 @@
 import math
+from datetime import date
 
 import pandas as pd
 import streamlit as st
+from fpdf import FPDF
 
 LONGUEUR_REMORQUE = 53 * 12  # pouces
 COLONNES = ["Largeur (po)", "Longueur (po)", "Quantité"]
-FORMATS = {"48 × 40": (48, 40), "48 × 48": (48, 48), "42 × 44": (42, 44), "42 × 42": (42, 42)}
+FORMATS = {"48 × 40": (48, 40), "48 × 48": (48, 48), "42 × 42": (42, 42)}
 COULEURS = ["#e8a33d", "#3d8bd4", "#4caf7a", "#c2607a", "#8d72c9", "#4bb3b3"]
 MAX_PALETTES = 300
 
@@ -30,6 +32,53 @@ def ajouter_format(largeur, longueur):
 
 def effacer():
     remplacer_liste(pd.DataFrame(columns=COLONNES))
+
+
+def creer_pdf(titre, plan, formats, largeur_utile, longueur_utilisee):
+    def latin(texte):  # les polices de base du PDF sont limitées au latin-1
+        return texte.encode("latin-1", "replace").decode("latin-1")
+
+    pdf = FPDF(orientation="L", format="Letter")
+    pdf.add_page()
+
+    def ligne(texte, taille=11, style=""):
+        pdf.set_font("Helvetica", style, taille)
+        pdf.cell(0, 7, latin(texte), new_x="LMARGIN", new_y="NEXT")
+
+    ligne(titre or "Fiche de chargement", 16, "B")
+    ligne(f"Date : {date.today():%Y-%m-%d}")
+    ligne(f"Palettes placées : {len(plan)}")
+    ligne(
+        f"Espace utilisé : {longueur_utilisee / 12:.1f} pi sur 53 pi "
+        f"({longueur_utilisee / LONGUEUR_REMORQUE * 100:.1f} %)"
+    )
+    ligne(f"Largeur intérieure : {largeur_utile} po")
+    if longueur_utilisee > LONGUEUR_REMORQUE:
+        ligne("ATTENTION : le chargement dépasse une remorque (ligne rouge).", 12, "B")
+
+    echelle = pdf.epw / max(LONGUEUR_REMORQUE, longueur_utilisee)
+    x0, y0 = pdf.l_margin, pdf.get_y() + 3
+    pdf.set_fill_color(236, 239, 243)
+    pdf.rect(x0, y0, LONGUEUR_REMORQUE * echelle, largeur_utile * echelle, style="DF")
+    pdf.set_font("Helvetica", "", 7)
+    for groupe, x, y, w, l in plan:
+        couleur = COULEURS[groupe % len(COULEURS)]
+        pdf.set_fill_color(*(int(couleur[i:i + 2], 16) for i in (1, 3, 5)))
+        px, py = x0 + y * echelle, y0 + x * echelle
+        pdf.rect(px, py, l * echelle, w * echelle, style="DF")
+        pdf.set_xy(px, py)
+        pdf.cell(l * echelle, w * echelle, str(groupe + 1), align="C")
+    if longueur_utilisee > LONGUEUR_REMORQUE:
+        limite = x0 + LONGUEUR_REMORQUE * echelle
+        pdf.set_draw_color(220, 0, 0)
+        pdf.line(limite, y0, limite, y0 + largeur_utile * echelle)
+
+    pdf.set_xy(x0, y0 + largeur_utile * echelle + 2)
+    ligne("Avant à gauche, portes à droite.", 9)
+    for (a, b), groupe in formats.items():
+        quantite = sum(1 for palette in plan if palette[0] == groupe)
+        ligne(f"{groupe + 1} : {a} po × {b} po ({quantite})")
+    return bytes(pdf.output())
 
 
 def placer(palettes, largeur_utile, rotation, mode, cle_tri):
@@ -176,5 +225,13 @@ st.caption("Avant de la remorque à gauche, portes à droite.")
 for (a, b), groupe in formats_vus.items():
     quantite = sum(1 for palette in palettes if palette[0] == groupe)
     st.write(f"**{groupe + 1}** : {a} po × {b} po ({quantite})")
+
+st.download_button(
+    "📄 Télécharger la fiche PDF",
+    data=creer_pdf("", plan, formats_vus, int(largeur_utile), longueur_utilisee),
+    file_name=f"chargement_{date.today():%Y-%m-%d}.pdf",
+    mime="application/pdf",
+)
+
 st.divider()
-st.caption("🚛 Calculateur de chargement remorque 53'. © 2026 Fred Béland, version 2.0")
+st.caption("🚛 Calculateur de chargement remorque 53'. © 2026 Fred Béland, version 2.1")
