@@ -174,7 +174,7 @@ st.subheader("Plan vu de dessus")
 st.image(dessiner(plan, int(largeur_utile), longueur_utilisee))
 st.caption("Avant de la remorque à gauche, portes à droite.")
 for (a, b), groupe in formats_vus.items():
-    st.write(f"**{groupe + 1}** : {a} po × {b} po")
-
+    quantite = sum(1 for palette in palettes if palette[0] == groupe)
+    st.write(f"**{groupe + 1}** : {a} po × {b} po ({quantite})")
 st.divider()
 st.caption("🚛 Calculateur de chargement remorque 53'. © 2026 Fred Béland, version 2.0")
